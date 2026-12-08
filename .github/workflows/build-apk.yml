@@ -1,10 +1,11 @@
-name: Build APK from ZIP
+name: Build Crystal Reactor APK
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - "source.zip"
+      - "CrystalReactor_Source.zip"
+      - ".github/workflows/build-apk.yml"
 
 permissions:
   contents: read
@@ -14,24 +15,45 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Unpack source ZIP
+      - name: Check ZIP
+        run: |
+          echo "Файлы репозитория:"
+          ls -la
+
+          if [ ! -f "CrystalReactor_Source.zip" ]; then
+            echo "ZIP не найден!"
+            exit 1
+          fi
+
+      - name: Extract ZIP
         run: |
           mkdir -p project
-          unzip -o source.zip -d project
 
-          # Находим папку с Android-проектом
-          GRADLE_FILE=$(find project -name settings.gradle -o -name settings.gradle.kts | head -n 1)
+          unzip -o CrystalReactor_Source.zip -d project
+
+          echo "Содержимое проекта:"
+          ls -la project
+
+      - name: Find Android project
+        run: |
+          GRADLE_FILE=$(find project -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            | head -n 1)
 
           if [ -z "$GRADLE_FILE" ]; then
-            echo "Android-проект не найден"
+            echo "Не найден settings.gradle!"
+            echo "Проверь, что ZIP содержит Android-проект."
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$GRADLE_FILE")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Найден проект: $PROJECT_DIR"
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -39,13 +61,42 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
       - name: Build APK
         run: |
           cd "$PROJECT_DIR"
-          gradle assembleDebug --no-daemon
+
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
+
+      - name: Find APK
+        run: |
+          APK=$(find "$PROJECT_DIR" -type f \
+            -path "*/build/outputs/apk/*/*.apk" \
+            | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "APK не найден!"
+            exit 1
+          fi
+
+          mkdir -p "$GITHUB_WORKSPACE/output"
+
+          cp "$APK" "$GITHUB_WORKSPACE/output/CrystalReactor.apk"
+
+          echo "APK найден: $APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: CrystalReactor-APK
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          path: output/CrystalReactor.apk
+          if-no-files-found: error
